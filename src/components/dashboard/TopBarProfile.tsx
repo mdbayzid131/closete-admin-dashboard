@@ -13,6 +13,19 @@ import {
 } from "lucide-react";
 import { adminApi, clearAuthToken } from "@/lib/api";
 
+type AdminProfile = { name?: string; email?: string; role?: string };
+let cachedAdminProfile: AdminProfile | null = null;
+let adminProfilePromise: ReturnType<typeof adminApi.getProfile> | null = null;
+
+function loadAdminProfileOnce() {
+  if (!adminProfilePromise) {
+    adminProfilePromise = adminApi.getProfile().finally(() => {
+      adminProfilePromise = null;
+    });
+  }
+  return adminProfilePromise;
+}
+
 function getInitials(name?: string): string {
   if (!name) return "AD";
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -24,11 +37,7 @@ function getInitials(name?: string): string {
 export default function TopBarProfile() {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
-  const [profile, setProfile] = useState<{
-    name?: string;
-    email?: string;
-    role?: string;
-  } | null>(null);
+  const [profile, setProfile] = useState<AdminProfile | null>(cachedAdminProfile);
 
   // Change Password Modal State
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -49,12 +58,15 @@ export default function TopBarProfile() {
     try {
       const stored = localStorage.getItem("admin_user");
       if (stored) {
-        setProfile(JSON.parse(stored));
+        const parsed = JSON.parse(stored) as AdminProfile;
+        cachedAdminProfile = parsed;
+        setProfile(parsed);
       }
     } catch {}
 
-    adminApi.getProfile().then((res) => {
+    loadAdminProfileOnce().then((res) => {
       if (res.success && res.data) {
+        cachedAdminProfile = res.data;
         setProfile(res.data);
         try {
           localStorage.setItem("admin_user", JSON.stringify(res.data));

@@ -31,6 +31,34 @@ let cachedAlerts: AlertItem[] | null = null;
 let lastCacheTime = 0;
 let inFlightAlertsPromise: Promise<AlertItem[]> | null = null;
 const recentDesktopNotifications = new Map<string, number>();
+let webPushRegistrationPromise: Promise<void> | null = null;
+
+function getWebPushRegistrationKey(token: string) {
+  const accessToken = getAuthToken();
+  let owner = "admin";
+  try {
+    const payload = JSON.parse(atob((accessToken || "").split(".")[1] || ""));
+    owner = String(payload.id || payload.sub || owner);
+  } catch {}
+  return `${owner}:${token}`;
+}
+
+async function registerWebPushTokenOnce(token: string) {
+  if (typeof window === "undefined" || !getAuthToken()) return;
+  const registrationKey = getWebPushRegistrationKey(token);
+  if (localStorage.getItem("closete_registered_web_push_token") === registrationKey) return;
+  if (webPushRegistrationPromise) return webPushRegistrationPromise;
+
+  webPushRegistrationPromise = (async () => {
+    const result = await adminApi.registerDeviceToken(token);
+    if (result.success) {
+      localStorage.setItem("closete_registered_web_push_token", registrationKey);
+    }
+  })().finally(() => {
+    webPushRegistrationPromise = null;
+  });
+  return webPushRegistrationPromise;
+}
 
 export default function TopBarNotifications() {
   const router = useRouter();
@@ -131,12 +159,12 @@ export default function TopBarNotifications() {
     } catch {}
   };
 
-  // Fetch notifications on mount and set up 25s polling
+  // Socket/FCM events are primary; polling is a low-frequency fallback.
   useEffect(() => {
     loadAlerts();
     const interval = setInterval(() => {
       loadAlerts(true);
-    }, 25000);
+    }, 60000);
     return () => clearInterval(interval);
   }, []);
 
@@ -146,7 +174,7 @@ export default function TopBarNotifications() {
     try {
       const token = await requestWebPushToken();
       if (token && getAuthToken()) {
-        await adminApi.registerDeviceToken(token);
+        await registerWebPushTokenOnce(token);
         console.log("FCM Web Push token successfully registered with backend");
       }
       if (typeof window !== "undefined" && "Notification" in window) {
@@ -164,7 +192,7 @@ export default function TopBarNotifications() {
     if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
       requestWebPushToken().then((token) => {
         if (token && getAuthToken()) {
-          adminApi.registerDeviceToken(token).catch(() => {});
+          registerWebPushTokenOnce(token).catch(() => {});
         }
       });
     }

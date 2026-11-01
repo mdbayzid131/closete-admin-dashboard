@@ -7,24 +7,83 @@ export function getAuthToken(): string | null {
   return localStorage.getItem("admin_access_token") || localStorage.getItem("token");
 }
 
+const ACCESS_TOKEN_KEY = "admin_access_token";
+const REFRESH_TOKEN_KEY = "admin_refresh_token";
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+
+export function getRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
 export function setAuthToken(token: string) {
   if (typeof window === "undefined") return;
-  localStorage.setItem("admin_access_token", token);
+  localStorage.setItem(ACCESS_TOKEN_KEY, token);
   localStorage.setItem("token", token);
-  document.cookie = `admin_token=${token}; path=/; max-age=86400; SameSite=Lax`;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `admin_token=${token}; path=/; max-age=${SESSION_MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
+}
+
+export function setAuthSession(accessToken: string, refreshToken?: string) {
+  setAuthToken(accessToken);
+  if (typeof window !== "undefined" && refreshToken) {
+    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  }
 }
 
 export function clearAuthToken() {
   if (typeof window === "undefined") return;
   localStorage.removeItem("admin_access_token");
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem("token");
   document.cookie = "admin_token=; path=/; max-age=0";
 }
 
+let refreshPromise: Promise<string | null> | null = null;
+
+async function renewAccessToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return null;
+
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/refresh-token`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "ngrok-skip-browser-warning": "true",
+        },
+        body: JSON.stringify({ refreshToken }),
+      });
+      const json = await res.json().catch(() => ({}));
+      const accessToken = json?.data?.accessToken;
+      if (!res.ok || !accessToken) return null;
+
+      setAuthToken(accessToken);
+      return accessToken as string;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+function expireSession() {
+  clearAuthToken();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("closete:auth-expired"));
+  }
+}
+
 async function request<T>(
   endpoint: string,
-  options: RequestInit = {}
-): Promise<{ success: boolean; data?: T; message?: string; error?: any; pagination?: { total: number } }> {
+  options: RequestInit = {},
+  hasRetried = false,
+): Promise<{ success: boolean; data?: T; message?: string; error?: any; pagination?: { total: number; page?: number; limit?: number; totalPage?: number } }> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -46,7 +105,15 @@ async function request<T>(
       headers,
     });
 
-    const json = await res.json();
+    if (res.status === 401 && token && !hasRetried) {
+      const renewedToken = await renewAccessToken();
+      if (renewedToken) {
+        return request<T>(endpoint, options, true);
+      }
+      expireSession();
+    }
+
+    const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       return {
         success: false,
@@ -73,7 +140,7 @@ async function request<T>(
 export const adminApi = {
   // Auth
   login: async (email: string, password: string) => {
-    return request<{ accessToken: string; user: any }>("/auth/admin/login", {
+    return request<{ accessToken: string; refreshToken: string; user?: any }>("/auth/admin/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
@@ -114,7 +181,16 @@ export const adminApi = {
 
   // Orders
   getAllOrders: async () => {
-    return request<any[]>("/orders/admin/all");
+    const first = await request<any[]>("/orders/admin/all?page=1&limit=100");
+    if (!first.success || !Array.isArray(first.data)) return first;
+    const items = [...first.data];
+    const pages = first.pagination?.totalPage ?? Math.ceil((first.pagination?.total ?? items.length) / 100);
+    for (let page = 2; page <= pages; page++) {
+      const next = await request<any[]>(`/orders/admin/all?page=${page}&limit=100`);
+      if (!next.success || !Array.isArray(next.data)) return { ...next, success: false };
+      items.push(...next.data);
+    }
+    return { ...first, data: items };
   },
 
   updateOrderStatus: async (
@@ -142,6 +218,12 @@ export const adminApi = {
     });
   },
 
+  confirmDelivery: async (orderId: string) => {
+    return request<any>(`/orders/${orderId}/confirm-delivery`, {
+      method: "PATCH",
+    });
+  },
+
   // Issues
   getIssues: async () => {
     return request<any[]>("/issues");
@@ -165,7 +247,7 @@ export const adminApi = {
   },
 
 
-  resolveIssue: async (id: string, action: "make_available" | "delete") => {
+  resolveIssue: async (id: string, action: "retry_collection" | "retry_delivery" | "cancel_order" | "dispatch") => {
     return request<any>(`/issues/${id}/resolve`, {
       method: "PATCH",
       body: JSON.stringify({ action }),
@@ -173,6 +255,13 @@ export const adminApi = {
   },
 
   // Admin Profile & Auth
+  getCustomers: async (query: URLSearchParams) => request<any[]>(`/user/admin/customers?${query}`),
+  suspendCustomer: async (id: string, reason: string) => request<any>(`/user/admin/customers/${id}/status`, {
+    method: 'PATCH', body: JSON.stringify({ status: 'suspended', reason }),
+  }),
+  unsuspendCustomer: async (id: string) => request<any>(`/user/admin/customers/${id}/status`, {
+    method: 'PATCH', body: JSON.stringify({ status: 'active' }),
+  }),
   getProfile: async () => {
     return request<any>("/user/profile");
   },

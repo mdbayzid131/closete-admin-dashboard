@@ -37,6 +37,7 @@ export type Order = {
   dotColor: string;
   progress: number;
   note?: string;
+  hasActiveIssue?: boolean;
   aiAnalysis?: {
     fakePercent: number;
     originalPercent: number;
@@ -60,9 +61,16 @@ function mapBackendOrderToOrder(raw: any): Order {
   let statusBg = "bg-yellow-500/10";
   let dotColor = "bg-yellow-500";
 
-  if (
+  if (statusStr === "collection_pending") {
+    // Collection has not happened yet. Keep this in the Reserved/Awaiting
+    // Collection queue so the dashboard exposes the collection-stage CTAs.
+    progress = 0;
+    statusLabel = "Reserved";
+    statusColor = "text-yellow-500";
+    statusBg = "bg-yellow-500/10";
+    dotColor = "bg-yellow-500";
+  } else if (
     statusStr === "collected" ||
-    statusStr === "collection_pending" ||
     statusStr === "in_transit"
   ) {
     progress = 1;
@@ -162,7 +170,8 @@ function mapBackendOrderToOrder(raw: any): Order {
     statusBg,
     dotColor,
     progress,
-    note: raw.note,
+    note: raw.conditionNote || raw.note,
+    hasActiveIssue: Boolean(raw.activeIssue && raw.activeIssue.resolved !== true),
     aiAnalysis: { fakePercent: 4, originalPercent: 96 },
     issue: raw.issue
       ? {
@@ -207,12 +216,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (res.success && res.data && Array.isArray(res.data)) {
         const mapped = res.data.map(mapBackendOrderToOrder);
         setOrders(mapped);
-      } else if (!silent) {
-        setOrders([]);
+      } else {
+        console.warn("Unable to refresh orders:", res.message);
       }
     } catch (e) {
       console.warn("Error fetching orders:", e);
-      if (!silent) setOrders([]);
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -229,7 +237,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     window.addEventListener("focus", handleRefresh);
     const interval = setInterval(() => {
       fetchOrders(true);
-    }, 15000);
+    }, 30000);
 
     return () => {
       window.removeEventListener("closete:refresh-orders", handleRefresh);
@@ -278,9 +286,13 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     // Call backend API if backendId exists
     if (targetOrder.backendId) {
       try {
-        await adminApi.updateOrderStatus(targetOrder.backendId, targetStatusBackend);
+        const result = nextProgress === 4
+          ? await adminApi.confirmDelivery(targetOrder.backendId)
+          : await adminApi.updateOrderStatus(targetOrder.backendId, targetStatusBackend);
+        if (!result.success) throw new Error(result.message || 'Could not update order');
       } catch (err) {
         console.error("Failed to update status on server:", err);
+        throw err;
       }
     }
 

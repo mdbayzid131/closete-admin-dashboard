@@ -414,10 +414,10 @@ export default function PendingReviewTable() {
       socket.on("notification:new", handleSocketNotif);
     }
 
-    // Periodic 10-second polling fallback
+    // Socket events are primary; polling is only a resilience fallback.
     const interval = setInterval(() => {
       fetchPendingItems(true);
-    }, 10000);
+    }, 30000);
 
     return () => {
       window.removeEventListener("closete:refresh-pending-reviews", handleRefresh);
@@ -1233,10 +1233,17 @@ export default function PendingReviewTable() {
                       <span className="text-sm font-semibold text-white">
                         {selectedItem.seller?.name || "Kim Kardashian"}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-xs text-[#107D2C] font-medium bg-[#107D2C]/15 border border-[#107D2C]/30 px-2.5 py-0.5 rounded-full select-none">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C]" strokeWidth={2} />
-                        <span>Payout Verified</span>
-                      </span>
+                      {selectedItem.seller?.payoutsEnabled || selectedItem.seller?.stripeAccountId ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-[#107D2C] font-medium bg-[#107D2C]/15 border border-[#107D2C]/30 px-2.5 py-0.5 rounded-full select-none">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C]" strokeWidth={2} />
+                          <span>Payout Verified</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs text-red-400 font-medium bg-red-500/10 border border-red-500/30 px-2.5 py-0.5 rounded-full select-none">
+                          <AlertCircle className="w-3.5 h-3.5" strokeWidth={2} />
+                          <span>Payout Not Connected</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-[#8C8C8C] overflow-hidden">

@@ -165,7 +165,19 @@ function VerifiedBadge({ className }: { className?: string }) {
   );
 }
 
+type ResolutionAction = 'retry_collection' | 'retry_delivery' | 'cancel_order' | 'dispatch';
+const resolutionLabels: Record<ResolutionAction, string> = {
+  retry_collection: 'Re-attempt collection', retry_delivery: 'Re-attempt delivery',
+  cancel_order: 'Cancel order', dispatch: 'Mark as Dispatched',
+};
+const resolutionDescriptions: Record<ResolutionAction, string> = {
+  retry_collection: 'Return this order to Awaiting Collection. Its reserved status and payment are retained. No refund will be issued.',
+  retry_delivery: 'Return this order to Dispatched and notify the buyer of the new delivery attempt. No refund will be issued.',
+  cancel_order: 'Refund the buyer and arrange return to the seller. This item will not be automatically relisted.',
+  dispatch: 'Proceed with delivery. The condition issue note will remain visible on the order for the driver.',
+};
 export interface IssueItem {
+  allowedActions?: ResolutionAction[];
   _id: string;
   issueType: string;
   outcome?: string;
@@ -216,7 +228,7 @@ export default function IssuesTable() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDateFilter, setSelectedDateFilter] = useState("All Time");
-  const [statusFilterOverride, setStatusFilterOverride] = useState<string>("All");
+  const [statusFilterOverride, setStatusFilterOverride] = useState<string>("Unresolved");
 
   const [selectedIssueState, setSelectedIssueState] = useState<IssueItem | null>(null);
   const [activeIssue, setActiveIssue] = useState<IssueItem | null>(null);
@@ -244,7 +256,7 @@ export default function IssuesTable() {
   };
 
   const selectedIssue = selectedIssueState || activeIssue;
-  const [resolveActionType, setResolveActionType] = useState<"make_available" | "delete" | null>(null);
+  const [resolveActionType, setResolveActionType] = useState<ResolutionAction | null>(null);
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
 
@@ -254,6 +266,9 @@ export default function IssuesTable() {
       const res = await adminApi.getIssues();
       if (res.success && Array.isArray(res.data)) {
         setIssues(res.data);
+        window.dispatchEvent(new CustomEvent("closete:issue-count", {
+          detail: res.data.filter((issue: IssueItem) => !issue.resolved).length,
+        }));
       } else {
         setIssues([]);
       }
@@ -267,6 +282,8 @@ export default function IssuesTable() {
 
   useEffect(() => {
     fetchIssues();
+    window.addEventListener("closete:refresh-issues", fetchIssues);
+    return () => window.removeEventListener("closete:refresh-issues", fetchIssues);
   }, [fetchIssues]);
 
   // Filtered issues
@@ -344,6 +361,7 @@ export default function IssuesTable() {
       }
 
       await fetchIssues();
+      window.dispatchEvent(new Event('closete:refresh-orders'));
       setSelectedIssue(null);
       setResolveActionType(null);
     } catch (err: any) {
@@ -362,6 +380,9 @@ export default function IssuesTable() {
         return "Buyer Refused";
       case "seller_unavailable":
         return "Seller Unavailable";
+      case "buyer_unavailable": return "Buyer Unavailable";
+      case "condition_differs": return "Condition Differs From Listing";
+      case "cancellation": return "Cancellation";
       case "others":
         return "Manual Issue";
       default:
@@ -433,7 +454,7 @@ export default function IssuesTable() {
         </div>
 
         {/* Mobile View */}
-        <div className="md:hidden px-3 py-4 space-y-3">
+        <div className="lg:hidden px-3 py-4 space-y-3">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20 text-[#8C8C8C]">
               <Loader2 className="w-8 h-8 animate-spin text-[#FFAF2C] mb-3" />
@@ -494,8 +515,8 @@ export default function IssuesTable() {
         </div>
 
         {/* Desktop Table View matching OrderTable design */}
-        <div className="hidden md:block w-full overflow-x-auto overflow-y-hidden px-6 pt-4 pb-6">
-          <table className="w-full text-sm text-left border-separate border-spacing-0">
+        <div className="hidden lg:block w-full overflow-x-auto overflow-y-hidden px-4 xl:px-6 pt-4 pb-6">
+          <table className="w-full min-w-[900px] text-sm text-left border-separate border-spacing-0">
             <thead>
               <tr className="text-xs text-[#8C8C8C] bg-white/5 uppercase font-semibold">
                 <th className="px-6 py-5 border-y border-l border-white/5 rounded-l-2xl">ORDER ID</th>
@@ -687,10 +708,17 @@ export default function IssuesTable() {
                       <div className="font-semibold text-base sm:text-lg mb-2 text-white truncate">
                         {selectedIssue.seller?.name || "Seller"}
                       </div>
-                      <div className="inline-flex items-center gap-1.5 text-xs text-[#107D2C] font-medium bg-[#107D2C]/10 border border-[#107D2C]/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C] shrink-0" strokeWidth={2} />
-                        <span>Payout Verified</span>
-                      </div>
+                      {selectedIssue.seller?.payoutsEnabled ? (
+                        <div className="inline-flex items-center gap-1.5 text-xs text-[#107D2C] font-medium bg-[#107D2C]/10 border border-[#107D2C]/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C] shrink-0" strokeWidth={2} />
+                          <span>Payout Verified</span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 text-xs text-red-400 font-medium bg-red-500/10 border border-red-500/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                          <span>Payout Not Connected</span>
+                        </div>
+                      )}
                       <div className="mt-auto space-y-2 min-w-0">
                         <div className="flex items-center gap-2 text-xs sm:text-sm text-[#8C8C8C] min-w-0">
                           <Phone className="w-4 h-4 shrink-0" /> <span className="truncate">{selectedIssue.seller?.phone || selectedIssue.seller?.contact || "+1 (626) 389-2743"}</span>
@@ -747,29 +775,21 @@ export default function IssuesTable() {
                     </div>
                     <div className="flex justify-between items-center text-sm">
                       <span className="text-[#8C8C8C]">Buyer Resolution</span>
-                      <span className="font-semibold text-green-400">Refunded</span>
+                      <span className="font-semibold text-green-400">{selectedIssue.order?.payment?.status === 'refunded' ? 'Refunded' : 'Payment retained'}</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Resolution Actions */}
+                {/* Actions come from the server's stage-specific policy. */}
                 {!selectedIssue.resolved && (
                   <div className="pt-2 space-y-2.5">
-                    <button
-                      onClick={() => setResolveActionType("make_available")}
-                      className="w-full py-3.5 px-6 rounded-full text-sm font-bold bg-gold-gradient text-black flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer shadow-lg shadow-[#D6A042]/20"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>Make Available (Re-list Product)</span>
-                    </button>
-
-                    <button
-                      onClick={() => setResolveActionType("delete")}
-                      className="w-full py-3.5 px-6 rounded-full text-sm font-semibold bg-[#242428] hover:bg-[#2C2C32] text-red-400 hover:text-red-300 transition-colors flex items-center justify-center gap-2 cursor-pointer border border-red-500/20"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      <span>Delete Product Permanently</span>
-                    </button>
+                    {(selectedIssue.allowedActions || []).map(action => (
+                      <button key={action} onClick={() => setResolveActionType(action)}
+                        className="w-full py-3.5 px-6 rounded-full text-sm font-bold bg-gold-gradient text-black hover:opacity-90">
+                        {resolutionLabels[action]}
+                      </button>
+                    ))}
+                    {!selectedIssue.allowedActions?.length && <p className="text-sm text-[#8C8C8C]">No further action is available. Historical refunded orders require manual review.</p>}
                   </div>
                 )}
               </div>
@@ -785,30 +805,9 @@ export default function IssuesTable() {
       >
         <DialogContent className="bg-[#1A1A1D] border border-white/10 text-white max-w-md rounded-3xl p-6">
           <DialogHeader>
-            <DialogTitle className="text-xl font-bold flex items-center gap-2">
-              {resolveActionType === "make_available" ? (
-                <>
-                  <RotateCcw className="w-5 h-5 text-[#FFAF2C]" /> Confirm Re-listing Product
-                </>
-              ) : (
-                <>
-                  <Trash2 className="w-5 h-5 text-red-500" /> Confirm Permanent Deletion
-                </>
-              )}
-            </DialogTitle>
-            <DialogDescription className="text-sm text-[#8C8C8C] pt-2">
-              {resolveActionType === "make_available" ? (
-                <span>
-                  This will mark the issue as <strong>Resolved</strong> and set the product status back to <strong>Live</strong> on the marketplace so other buyers can purchase it.
-                </span>
-              ) : (
-                <span>
-                  This will permanently <strong>Delete</strong> the product from storage and remove it from all listings. This action cannot be undone.
-                </span>
-              )}
-            </DialogDescription>
+            <DialogTitle>{resolveActionType ? resolutionLabels[resolveActionType] : 'Confirm action'}</DialogTitle>
+            <DialogDescription>{resolveActionType ? resolutionDescriptions[resolveActionType] : ''}</DialogDescription>
           </DialogHeader>
-
           {resolveError && (
             <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs mt-2">
               {resolveError}
@@ -827,7 +826,7 @@ export default function IssuesTable() {
               disabled={isResolving}
               onClick={handleExecuteResolve}
               className={`px-6 py-2.5 rounded-full text-sm font-semibold flex items-center gap-2 transition-all ${
-                resolveActionType === "make_available"
+                resolveActionType !== "cancel_order"
                   ? "bg-gold-gradient text-black hover:opacity-90 font-bold"
                   : "bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-500/20"
               }`}
@@ -836,10 +835,10 @@ export default function IssuesTable() {
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" /> Processing...
                 </>
-              ) : resolveActionType === "make_available" ? (
-                "Make Live"
+              ) : resolveActionType !== "cancel_order" ? (
+                resolveActionType ? resolutionLabels[resolveActionType] : "Confirm"
               ) : (
-                "Delete Permanently"
+                "Confirm cancellation"
               )}
             </button>
           </div>

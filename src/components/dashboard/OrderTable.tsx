@@ -180,160 +180,7 @@ function VerifiedBadge({ className }: { className?: string }) {
 }
 
 
-export type IssueOptionItem = {
-  id: string;
-  desc: string;
-  issueType: string;
-  defaultOutcome: string;
-  hasSubReasons?: boolean;
-  subReasons?: string[];
-};
-
-export const getIssueOptionsForStatus = (status?: string): IssueOptionItem[] => {
-  const s = (status || "Reserved").toLowerCase();
-
-  // Stage 1: Reserved / Awaiting Collection
-  if (s === "reserved" || s === "secured" || s === "collection_pending" || s === "awaiting collection") {
-    return [
-      {
-        id: "Seller unavailable",
-        desc: "Seller could not complete pickup",
-        issueType: "seller_unavailable",
-        defaultOutcome: "seller_unavailable",
-      },
-      {
-        id: "Buyer cancelled",
-        desc: "Buyer requested cancellation before collection",
-        issueType: "buyer_refused",
-        defaultOutcome: "buyer_changed_mind",
-      },
-      {
-        id: "Other",
-        desc: "Add issue manually",
-        issueType: "others",
-        defaultOutcome: "others",
-      },
-    ];
-  }
-
-  // Stage 2: Collected (At Hub / In transit to Hub)
-  if (s === "collected" || s === "in_transit") {
-    return [
-      {
-        id: "Item failed verification",
-        desc: "Authentication mismatch detected",
-        issueType: "verification_failed",
-        defaultOutcome: "authentication_failed",
-        hasSubReasons: true,
-        subReasons: ["Authentication mismatch", "Counterfeit / Replica", "Missing proof of authenticity"],
-      },
-      {
-        id: "Condition differs from listing",
-        desc: "Undisclosed flaws, stains or damage found",
-        issueType: "buyer_refused",
-        defaultOutcome: "condition_differs",
-      },
-      {
-        id: "Damaged in transit",
-        desc: "Item was damaged during pickup/transit to hub",
-        issueType: "buyer_refused",
-        defaultOutcome: "condition_differs",
-      },
-      {
-        id: "Buyer requested cancellation",
-        desc: "Buyer requested cancellation after collection",
-        issueType: "buyer_refused",
-        defaultOutcome: "buyer_changed_mind",
-      },
-      {
-        id: "Other",
-        desc: "Add issue manually",
-        issueType: "others",
-        defaultOutcome: "others",
-      },
-    ];
-  }
-
-  // Stage 3: Verification / Authenticated
-  if (s === "verified" || s === "verification" || s === "authenticated") {
-    return [
-      {
-        id: "Item failed verification",
-        desc: "Authentication mismatch detected",
-        issueType: "verification_failed",
-        defaultOutcome: "authentication_failed",
-        hasSubReasons: true,
-        subReasons: ["Authentication mismatch", "Counterfeit / Replica", "Missing proof of authenticity"],
-      },
-      {
-        id: "Condition differs from listing",
-        desc: "Undisclosed flaws, stains or damage found",
-        issueType: "buyer_refused",
-        defaultOutcome: "condition_differs",
-      },
-      {
-        id: "Missing inclusions / packaging",
-        desc: "Original box, dust bag or invoice missing",
-        issueType: "buyer_refused",
-        defaultOutcome: "not_as_described",
-      },
-      {
-        id: "Other",
-        desc: "Add issue manually",
-        issueType: "others",
-        defaultOutcome: "others",
-      },
-    ];
-  }
-
-  // Stage 4: Dispatched / Out for Delivery
-  if (s === "dispatched" || s === "ready_for_delivery") {
-    return [
-      {
-        id: "Buyer rejected",
-        desc: "Buyer rejected item at delivery",
-        issueType: "buyer_refused",
-        defaultOutcome: "buyer_changed_mind",
-        hasSubReasons: true,
-        subReasons: ["Changed mind", "Not as described", "Condition issue", "Other"],
-      },
-      {
-        id: "Buyer unreachable",
-        desc: "Buyer could not be reached after delivery attempts",
-        issueType: "buyer_refused",
-        defaultOutcome: "others",
-      },
-      {
-        id: "Damaged during delivery",
-        desc: "Package damaged while out for delivery",
-        issueType: "buyer_refused",
-        defaultOutcome: "condition_differs",
-      },
-      {
-        id: "Other",
-        desc: "Add issue manually",
-        issueType: "others",
-        defaultOutcome: "others",
-      },
-    ];
-  }
-
-  // Stage 5: Delivered / Completed or fallback
-  return [
-    {
-      id: "Post-delivery dispute",
-      desc: "Buyer raised dispute within return window",
-      issueType: "buyer_refused",
-      defaultOutcome: "others",
-    },
-    {
-      id: "Other",
-      desc: "Add issue manually",
-      issueType: "others",
-      defaultOutcome: "others",
-    },
-  ];
-};
+import { getIssueOptionsForStatus } from "@/lib/order-issue-options";
 
 const orderSteps = [
   { title: "Reserved", desc: "Item reserved for you" },
@@ -367,6 +214,9 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
   const [isSubmittingIssue, setIsSubmittingIssue] = useState(false);
   const [issueSubmitError, setIssueSubmitError] = useState<string | null>(null);
   const [successUpdateOrderId, setSuccessUpdateOrderId] = useState<string | null>(null);
+  const [deliveryConfirmationOpen, setDeliveryConfirmationOpen] = useState(false);
+  const [isConfirmingDelivery, setIsConfirmingDelivery] = useState(false);
+  const [deliveryConfirmationError, setDeliveryConfirmationError] = useState<string | null>(null);
 
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -400,6 +250,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
 
   // Filter orders based on status, search query, and date
   const filteredOrders = orders.filter((o) => {
+    if (!showAllStatuses && o.hasActiveIssue) return false;
     // Exclude issues from main fulfillment orders (they are managed in the Issues tab)
     if (showAllStatuses && (o.status === "Issue" || o.status === "Issues" || !!o.issue)) {
       return false;
@@ -494,13 +345,44 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
   const selectedOrder = (selectedOrderId ? orders.find(o => o.id === selectedOrderId) : null) || activeOrder;
   const successOrder = orders.find(o => o.id === successUpdateOrderId) || null;
 
-  const handleProgress = () => {
+  const handleProgress = async () => {
     if (!selectedOrder) return;
     if (selectedOrder.progress >= 4) return;
 
-    advanceOrder(selectedOrder.id);
-    setSuccessUpdateOrderId(selectedOrder.id);
-    handleCloseDrawer();
+    if (selectedOrder.progress === 3) {
+      setDeliveryConfirmationError(null);
+      setDeliveryConfirmationOpen(true);
+      return;
+    }
+
+    try {
+      await advanceOrder(selectedOrder.id);
+      setSuccessUpdateOrderId(selectedOrder.id);
+      handleCloseDrawer();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not update order. Please refresh.');
+    }
+  };
+
+  const confirmDelivery = async () => {
+    if (!selectedOrder || selectedOrder.progress !== 3 || isConfirmingDelivery) return;
+
+    setIsConfirmingDelivery(true);
+    setDeliveryConfirmationError(null);
+    try {
+      await advanceOrder(selectedOrder.id);
+      setDeliveryConfirmationOpen(false);
+      setSuccessUpdateOrderId(selectedOrder.id);
+      handleCloseDrawer();
+    } catch (error) {
+      setDeliveryConfirmationError(
+        error instanceof Error
+          ? error.message
+          : "Delivery and payout could not be completed. Please try again.",
+      );
+    } finally {
+      setIsConfirmingDelivery(false);
+    }
   };
 
   const handleResolveIssue = (orderId: string) => {
@@ -550,7 +432,11 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
     let outcome = matchedOption?.defaultOutcome || "others";
     let reason = matchedOption?.desc || "Issue reported";
 
-    if (selectedIssueOption === "Item failed verification") {
+    if (selectedIssueOption === "Cancel order") {
+      issueType = "cancellation";
+      outcome = subReason === "Seller requested cancellation" ? "seller_cancelled" : "buyer_cancelled";
+      reason = subReason || "Buyer requested cancellation";
+    } else if (selectedIssueOption === "Item failed verification") {
       issueType = "verification_failed";
       outcome = subReason?.includes("Counterfeit") ? "counterfeit" : "authentication_failed";
       reason = subReason ? `Item failed verification: ${subReason}` : "Authentication mismatch detected";
@@ -577,8 +463,8 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
       issueType = "buyer_refused";
       outcome = "buyer_changed_mind";
       reason = "Buyer requested order cancellation";
-    } else if (selectedIssueOption === "Condition differs from listing" || selectedIssueOption === "Damaged in transit" || selectedIssueOption === "Damaged during delivery") {
-      issueType = "buyer_refused";
+    } else if (selectedIssueOption === "Condition differs from listing") {
+      issueType = "condition_differs";
       outcome = "condition_differs";
       reason = matchedOption?.desc || "Condition differs or item damaged";
     } else if (selectedIssueOption === "Missing inclusions / packaging") {
@@ -707,7 +593,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
         </div>
 
         {/* ===== MOBILE CARD LIST — hidden on md+ ===== */}
-        <div className="md:hidden px-3 pb-4 space-y-0">
+        <div className="lg:hidden px-3 pb-4 space-y-0">
           {filteredOrders.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-[#8C8C8C]">
               <img src="/empty-cart.png" alt="No orders" className="w-24 h-24 object-contain mb-4" />
@@ -785,8 +671,8 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
         </div>
 
         {/* ===== DESKTOP TABLE — hidden on mobile ===== */}
-        <div className="hidden md:block w-full overflow-x-auto overflow-y-hidden px-6">
-          <table className="w-full text-sm text-left border-separate border-spacing-0">
+        <div className="hidden lg:block w-full overflow-x-auto overflow-y-hidden px-4 xl:px-6">
+          <table className="w-full min-w-[1000px] text-sm text-left border-separate border-spacing-0">
             <thead>
               <tr className="text-xs text-[#8C8C8C] bg-white/5 uppercase font-semibold">
                 <th className="px-6 py-5 border-y border-l border-white/5 rounded-l-2xl">ORDER ID</th>
@@ -960,10 +846,17 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                       <div className="font-semibold text-base sm:text-lg mb-2 text-white truncate">
                         {selectedOrder?.seller.name}
                       </div>
-                      <div className="inline-flex items-center gap-1.5 text-xs text-[#107D2C] font-medium bg-[#107D2C]/10 border border-[#107D2C]/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C] shrink-0" strokeWidth={2} />
-                        <span>Payout Verified</span>
-                      </div>
+                      {selectedOrder?.seller.payoutsEnabled ? (
+                        <div className="inline-flex items-center gap-1.5 text-xs text-[#107D2C] font-medium bg-[#107D2C]/10 border border-[#107D2C]/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C] shrink-0" strokeWidth={2} />
+                          <span>Payout Verified</span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 text-xs text-red-400 font-medium bg-red-500/10 border border-red-500/30 px-2.5 py-1 rounded-lg select-none mb-3 self-start">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                          <span>Payout Not Connected</span>
+                        </div>
+                      )}
                       <div className="mt-auto space-y-2 min-w-0">
                         <div className="flex items-center gap-2 text-xs sm:text-sm text-[#8C8C8C] min-w-0">
                           <Phone className="w-4 h-4 shrink-0" /> <span className="truncate">{selectedOrder?.seller.phone}</span>
@@ -1109,7 +1002,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                 )}
 
                 {/* Action Buttons */}
-                {selectedOrder && selectedOrder.status !== "Issue" && selectedOrder.progress < 4 && (
+                {selectedOrder && selectedOrder.status !== "Issue" && !selectedOrder.hasActiveIssue && selectedOrder.progress < 4 && (
                   <div className="flex flex-col sm:flex-row gap-3 w-full">
                     <button
                       onClick={handleProgress}
@@ -1134,6 +1027,67 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
 
         </SheetContent>
       </Sheet>
+
+      {/* Financial confirmation: delivery and seller payout are one action. */}
+      <Dialog
+        open={deliveryConfirmationOpen}
+        onOpenChange={(open) => {
+          if (isConfirmingDelivery) return;
+          setDeliveryConfirmationOpen(open);
+          if (!open) setDeliveryConfirmationError(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-32px)] max-w-[480px] rounded-3xl border border-white/10 bg-[#111113] p-0 text-white shadow-2xl [&>button]:hidden">
+          <div className="p-6 sm:p-8">
+            <DialogHeader className="text-left">
+              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#FFAF2C]/10">
+                <AlertTriangle className="h-6 w-6 text-[#FFAF2C]" />
+              </div>
+              <DialogTitle className="text-xl font-bold text-white">
+                Confirm Order Delivery?
+              </DialogTitle>
+              <DialogDescription className="pt-2 text-sm leading-6 text-[#B3B3B3]">
+                By confirming, you acknowledge that the buyer has accepted the order.
+                The order will be marked as Delivered and the seller&apos;s payout will
+                be automatically released.
+              </DialogDescription>
+            </DialogHeader>
+
+            <p className="mt-5 text-sm font-semibold text-white">
+              Are you sure you wish to proceed?
+            </p>
+
+            {deliveryConfirmationError && (
+              <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                {deliveryConfirmationError}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                disabled={isConfirmingDelivery}
+                onClick={() => setDeliveryConfirmationOpen(false)}
+                className="w-full rounded-full border border-white/15 bg-[#27272A] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                No, Go Back
+              </button>
+              <button
+                type="button"
+                disabled={isConfirmingDelivery}
+                onClick={confirmDelivery}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-gold-gradient px-4 py-3 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isConfirmingDelivery ? (
+                  <><Loader2 className="h-4 w-4 animate-spin" /> Processing payout...</>
+                ) : (
+                  "Yes, Confirm Delivery"
+                )}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Report Issue Sheet */}
       <Sheet open={sheetView === "reportIssue" && issueStep === "form"} onOpenChange={(open) => !open && setSheetView("details")}>
@@ -1280,7 +1234,13 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
 
                 <div className="flex items-center gap-2 text-xs text-red-500">
                   <Info className="w-4 h-4 shrink-0" />
-                  <span>This action may trigger refund or return flow</span>
+                  <span>
+                    {selectedIssueOption === "Seller unavailable" || selectedIssueOption === "Buyer unavailable"
+                      ? "This is an operational issue only. Payment and order status are preserved."
+                      : selectedIssueOption === "Condition differs from listing"
+                        ? "No immediate refund. Admin follow-up is required before dispatch or cancellation."
+                        : "This action triggers the applicable refund, cancellation and return flow."}
+                  </span>
                 </div>
               </div>
 
@@ -1316,7 +1276,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
         onOpenChange={(open) => !open && setIssueStep("form")}
         type="issue"
         title="Issue reported"
-        description="Order moved to issues queue successfully"
+        description="Issue recorded. Payment and next actions follow the selected reason."
         infoRows={[
           { label: "Report Reference", value: selectedOrder?.id || "#RP-992-K", valueColor: "text-[#FFAF2C]" },
           { label: "Update Time", value: getCurrentFormattedTime(), valueColor: "text-white" },
@@ -1333,8 +1293,10 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
           type="update"
           title="Order updated successfully"
           description={
-            successOrder.progress >= 3
-              ? "Order has been delivered successfully"
+            successOrder.progress >= 4
+              ? "Order delivered and the seller payout was released successfully"
+              : successOrder.progress === 3
+                ? "Order has been dispatched successfully"
               : successOrder.progress === 2
                 ? "Product verification complete"
                 : "Item picked up from seller"

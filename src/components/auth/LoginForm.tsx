@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { CustomInput } from "@/components/ui/CustomInput";
 import Link from "next/link";
 import { Mail, Key, Lock, ArrowRight, Eye, EyeOff, AlertCircle } from "lucide-react";
-import { adminApi, setAuthToken } from "@/lib/api";
+import { adminApi, setAuthSession } from "@/lib/api";
 
 export default function LoginForm() {
   const router = useRouter();
@@ -23,7 +23,7 @@ export default function LoginForm() {
     try {
       const res = await adminApi.login(email.trim(), password);
       if (res.success && res.data?.accessToken) {
-        setAuthToken(res.data.accessToken);
+        setAuthSession(res.data.accessToken, res.data.refreshToken);
         if (res.data.user) {
           localStorage.setItem("admin_user", JSON.stringify(res.data.user));
         }

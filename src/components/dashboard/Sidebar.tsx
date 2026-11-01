@@ -3,8 +3,9 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, X } from "lucide-react";
+import { LogOut, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { adminApi, clearAuthToken } from "@/lib/api";
+import { useOrders } from "@/context/OrdersContext";
 
 // Exact SVG Icons extracted directly from the Figma export files in "Closete UI Design File(3)"
 
@@ -318,19 +319,27 @@ const items = [
   { href: "/dispatched", label: "Dispatched", Icon: DispatchedIcon },
   { href: "/delivered", label: "Delivered", Icon: DeliveredIcon },
   { href: "/issues", label: "Issues", Icon: IssuesIcon },
+  { href: "/customers", label: "Customers", Icon: AllOrdersIcon },
 ];
 
 interface SidebarProps {
   active?: string;
   mobileOpen?: boolean;
   onMobileClose?: () => void;
+  collapsed?: boolean;
+  onCollapsedChange?: () => void;
 }
 
-export default function Sidebar({ active, mobileOpen = false, onMobileClose }: SidebarProps) {
+export default function Sidebar({ active, mobileOpen = false, onMobileClose, collapsed = false, onCollapsedChange }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const current = active ?? pathname ?? "";
+  const { orders } = useOrders();
   const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const [issueCount, setIssueCount] = useState<number | null>(null);
+  const awaitingCollectionCount = orders.filter(
+    (order) => order.status === "Reserved" && !order.hasActiveIssue,
+  ).length;
 
   useEffect(() => {
     let disposed = false;
@@ -368,7 +377,37 @@ export default function Sidebar({ active, mobileOpen = false, onMobileClose }: S
       window.removeEventListener("closete:pending-review-count-invalidated", refresh);
       window.removeEventListener("closete:pending-review-count", receiveCount);
     };
-  }, [pathname]);
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let inFlight = false;
+
+    const refreshIssues = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      const result = await adminApi.getIssues();
+      inFlight = false;
+      if (!disposed && result.success && Array.isArray(result.data)) {
+        setIssueCount(result.data.filter((issue: { resolved?: boolean }) => !issue.resolved).length);
+      }
+    };
+    const receiveCount = (event: Event) => {
+      const total = (event as CustomEvent<number>).detail;
+      if (typeof total === "number" && Number.isFinite(total) && total >= 0) {
+        setIssueCount(total);
+      }
+    };
+
+    refreshIssues();
+    window.addEventListener("closete:refresh-issues", refreshIssues);
+    window.addEventListener("closete:issue-count", receiveCount);
+    return () => {
+      disposed = true;
+      window.removeEventListener("closete:refresh-issues", refreshIssues);
+      window.removeEventListener("closete:issue-count", receiveCount);
+    };
+  }, []);
 
   const handleLogout = () => {
     clearAuthToken();
@@ -378,34 +417,47 @@ export default function Sidebar({ active, mobileOpen = false, onMobileClose }: S
     router.push("/login");
   };
 
-  const navContent = (
+  const renderNavContent = (iconsOnly = false) => (
     <>
-      <nav className="flex-1 px-3 py-4 space-y-3">
+      <nav className={cn("flex-1 py-4 space-y-2", iconsOnly ? "px-2" : "px-3")}>
         {items.map((item) => {
           const isActive = current === item.href || current.startsWith(item.href);
+          const count = item.href === "/pending-review"
+            ? pendingCount
+            : item.href === "/awaiting-collection"
+              ? awaitingCollectionCount
+              : item.href === "/issues"
+                ? issueCount
+                : null;
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={onMobileClose}
+              title={iconsOnly ? item.label : undefined}
+              aria-label={item.label}
               className={cn(
-                "flex items-center gap-3.5 px-3 py-3.5 text-sm font-medium transition-colors rounded-xl",
+                "relative flex items-center gap-3.5 py-3.5 text-sm font-medium transition-colors rounded-xl",
+                iconsOnly ? "justify-center px-2" : "px-3",
                 isActive
                   ? "bg-gold-gradient text-black shadow-lg shadow-[#D6A042]/20"
                   : "text-[#8C8C8C] hover:bg-white/5 hover:text-white"
               )}
             >
               <item.Icon className={cn("h-5 w-5 shrink-0", isActive ? "text-black" : "text-[#8C8C8C]")} />
-              <span>{item.label}</span>
-              {item.href === "/pending-review" && pendingCount !== null && (
+              {!iconsOnly && <span>{item.label}</span>}
+              {count !== null && (
                 <span
-                  aria-label={`${pendingCount} items pending review`}
+                  aria-label={`${count} ${item.label.toLowerCase()} items`}
                   className={cn(
-                    "ml-auto min-w-6 shrink-0 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums",
+                    iconsOnly
+                      ? "absolute right-1 top-1 min-w-4 rounded-full px-1 py-0 text-[10px] leading-4"
+                      : "ml-auto min-w-6 rounded-full px-1.5 py-0.5 text-xs",
+                    "shrink-0 text-center font-semibold tabular-nums",
                     isActive ? "bg-black/15 text-black" : "bg-white/10 text-white"
                   )}
                 >
-                  {pendingCount}
+                  {count}
                 </span>
               )}
             </Link>
@@ -413,13 +465,15 @@ export default function Sidebar({ active, mobileOpen = false, onMobileClose }: S
         })}
       </nav>
 
-      <div className="p-3 mt-auto">
+      <div className={cn("mt-auto", iconsOnly ? "p-2" : "p-3")}>
         <button
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-3 py-3 text-sm font-medium transition-colors rounded-xl text-red-500/80 hover:bg-red-500/10 hover:text-red-500 text-left"
+          title={iconsOnly ? "Logout" : undefined}
+          aria-label="Logout"
+          className={cn("w-full flex items-center gap-3 py-3 text-sm font-medium transition-colors rounded-xl text-red-500/80 hover:bg-red-500/10 hover:text-red-500 text-left", iconsOnly ? "justify-center px-2" : "px-3")}
         >
           <LogOut className="h-5 w-5" />
-          <span>Logout</span>
+          {!iconsOnly && <span>Logout</span>}
         </button>
       </div>
     </>
@@ -428,11 +482,24 @@ export default function Sidebar({ active, mobileOpen = false, onMobileClose }: S
   return (
     <>
       {/* Desktop Sidebar — always visible on md+ */}
-      <aside className="hidden md:flex h-screen w-56 bg-black text-[#A2A2A2] fixed left-0 top-0 flex-col z-30">
-        <div className="p-6 pb-4">
-          <span className="text-3xl font-serif text-gold-gradient tracking-wide">Closeté</span>
+      <aside className={cn("hidden md:flex h-screen bg-black text-[#A2A2A2] fixed left-0 top-0 flex-col z-30 border-r border-white/5 transition-[width] duration-300", collapsed ? "w-20" : "w-56")}>
+        <div className={cn("flex h-20 shrink-0 items-center border-b border-white/5", collapsed ? "justify-center px-2" : "justify-between px-5")}>
+          {collapsed ? (
+            <span className="text-3xl font-serif text-gold-gradient" aria-label="Closeté">C</span>
+          ) : (
+            <span className="text-3xl font-serif text-gold-gradient tracking-wide">Closeté</span>
+          )}
+          <button
+            type="button"
+            onClick={onCollapsedChange}
+            className={cn("flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-[#A2A2A2] transition-colors hover:bg-white/10 hover:text-white", collapsed && "absolute left-[62px] top-[22px] h-8 w-8 rounded-full bg-[#171719]")}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
         </div>
-        {navContent}
+        {renderNavContent(collapsed)}
       </aside>
 
       {/* Mobile Overlay + Drawer */}
@@ -455,7 +522,7 @@ export default function Sidebar({ active, mobileOpen = false, onMobileClose }: S
                 <X className="w-4 h-4 text-white" />
               </button>
             </div>
-            {navContent}
+            {renderNavContent(false)}
           </aside>
         </div>
       )}
