@@ -214,7 +214,10 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     try {
       const res = await adminApi.getAllOrders();
       if (res.success && res.data && Array.isArray(res.data)) {
-        const mapped = res.data.map(mapBackendOrderToOrder);
+        const completedOnly = res.data.filter(
+          (raw: any) => (raw.status || "").toLowerCase() !== "pending_payment"
+        );
+        const mapped = completedOnly.map(mapBackendOrderToOrder);
         setOrders(mapped);
       } else {
         console.warn("Unable to refresh orders:", res.message);
