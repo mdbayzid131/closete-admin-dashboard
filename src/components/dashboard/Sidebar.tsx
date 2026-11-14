@@ -318,6 +318,7 @@ const items = [
   { href: "/verified", label: "Verified", Icon: VerifiedIcon },
   { href: "/dispatched", label: "Dispatched", Icon: DispatchedIcon },
   { href: "/delivered", label: "Delivered", Icon: DeliveredIcon },
+  { href: "/cancelled", label: "Cancelled", Icon: IssuesIcon },
   { href: "/issues", label: "Issues", Icon: IssuesIcon },
   { href: "/customers", label: "Customers", Icon: AllOrdersIcon },
 ];

@@ -37,6 +37,9 @@ export type Order = {
   dotColor: string;
   progress: number;
   note?: string;
+  outcome?: string;
+  cancellationReason?: string;
+  paymentStatus?: string;
   hasActiveIssue?: boolean;
   aiAnalysis?: {
     fakePercent: number;
@@ -53,7 +56,7 @@ export type Order = {
 };
 
 function mapBackendOrderToOrder(raw: any): Order {
-  const statusStr = (raw.status || "secured").toLowerCase();
+  const statusStr = (raw.status || "reserved").toLowerCase();
 
   let progress = 0;
   let statusLabel = "Reserved";
@@ -61,9 +64,8 @@ function mapBackendOrderToOrder(raw: any): Order {
   let statusBg = "bg-yellow-500/10";
   let dotColor = "bg-yellow-500";
 
-  if (statusStr === "collection_pending") {
-    // Collection has not happened yet. Keep this in the Reserved/Awaiting
-    // Collection queue so the dashboard exposes the collection-stage CTAs.
+  if (statusStr === "reserved" || statusStr === "secured" || statusStr === "collection_pending") {
+    // Legacy collection statuses are displayed as the single Reserved stage.
     progress = 0;
     statusLabel = "Reserved";
     statusColor = "text-yellow-500";
@@ -81,8 +83,7 @@ function mapBackendOrderToOrder(raw: any): Order {
   } else if (
     statusStr === "verification" ||
     statusStr === "verified" ||
-    statusStr === "authenticated" ||
-    statusStr === "payout_processing"
+    statusStr === "authenticated"
   ) {
     progress = 2;
     statusLabel = "Authenticated";
@@ -90,8 +91,7 @@ function mapBackendOrderToOrder(raw: any): Order {
     statusBg = "bg-purple-400/10";
     dotColor = "bg-purple-400";
   } else if (
-    statusStr === "dispatched" ||
-    statusStr === "ready_for_delivery"
+    statusStr === "dispatched"
   ) {
     progress = 3;
     statusLabel = "Dispatched";
@@ -99,8 +99,7 @@ function mapBackendOrderToOrder(raw: any): Order {
     statusBg = "bg-sky-400/10";
     dotColor = "bg-sky-400";
   } else if (
-    statusStr === "delivered" ||
-    statusStr === "completed"
+    statusStr === "delivered"
   ) {
     progress = 4;
     statusLabel = "Delivered";
@@ -108,12 +107,11 @@ function mapBackendOrderToOrder(raw: any): Order {
     statusBg = "bg-green-500/10";
     dotColor = "bg-green-500";
   } else if (
-    statusStr === "issue" ||
     statusStr === "cancelled" ||
     statusStr === "refunded"
   ) {
-    progress = 1;
-    statusLabel = "Issue";
+    progress = 0;
+    statusLabel = "Cancelled";
     statusColor = "text-red-500";
     statusBg = "bg-red-500/10";
     dotColor = "bg-red-500";
@@ -123,6 +121,23 @@ function mapBackendOrderToOrder(raw: any): Order {
   const seller = raw.seller || {};
   const buyer = raw.buyer || {};
   const del = raw.deliveryDetails || {};
+  const outcomeLabels: Record<string, string> = {
+    authentication_failed: "Authentication failed",
+    counterfeit: "Counterfeit item",
+    condition_differs: "Condition differs from listing",
+    not_as_described: "Item not as described",
+    buyer_changed_mind: "Buyer changed their mind",
+    buyer_cancelled: "Buyer requested cancellation",
+    seller_cancelled: "Seller requested cancellation",
+    seller_unavailable: "Seller unavailable",
+    buyer_unavailable: "Buyer unavailable",
+  };
+  const outcomeLabel = raw.outcome ? outcomeLabels[raw.outcome] || raw.outcome.replaceAll("_", " ") : undefined;
+  const rawReason = raw.cancellationReason || raw.note || raw.conditionNote;
+  const genericReasons = new Set([
+    "Cancel the order, refund the buyer and reject the product",
+    "Follow up with the customer before dispatch or cancellation",
+  ]);
 
   const images =
     prod.images && prod.images.length > 0
@@ -171,6 +186,9 @@ function mapBackendOrderToOrder(raw: any): Order {
     dotColor,
     progress,
     note: raw.conditionNote || raw.note,
+    outcome: raw.outcome,
+    cancellationReason: genericReasons.has(rawReason) ? outcomeLabel : rawReason,
+    paymentStatus: raw.payment?.status,
     hasActiveIssue: Boolean(raw.activeIssue && raw.activeIssue.resolved !== true),
     aiAnalysis: { fakePercent: 4, originalPercent: 96 },
     issue: raw.issue
@@ -323,7 +341,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       try {
         await adminApi.updateOrderStatus(
           targetOrder.backendId,
-          resolution === "queue" ? "secured" : "delivered"
+          resolution === "queue" ? "reserved" : "delivered"
         );
       } catch (err) {
         console.error("Failed to resolve issue on server:", err);

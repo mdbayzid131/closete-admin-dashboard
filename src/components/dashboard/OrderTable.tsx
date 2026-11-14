@@ -34,6 +34,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+const humanizeOutcome = (outcome?: string) => {
+  if (!outcome) return "Cancelled";
+  const labels: Record<string, string> = {
+    authentication_failed: "Authentication failed",
+    counterfeit: "Counterfeit item",
+    condition_differs: "Condition differs from listing",
+    not_as_described: "Item not as described",
+    buyer_changed_mind: "Buyer changed their mind",
+    buyer_cancelled: "Buyer requested cancellation",
+    seller_cancelled: "Seller requested cancellation",
+    seller_unavailable: "Seller unavailable",
+    buyer_unavailable: "Buyer unavailable",
+  };
+  return labels[outcome] || outcome.replaceAll("_", " ");
+};
+
 // Exact SVG Icons from Closete UI Design File (1)
 function SearchIcon({ className }: { className?: string }) {
   return (
@@ -213,6 +229,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
   const [issueDetails, setIssueDetails] = useState("");
   const [isSubmittingIssue, setIsSubmittingIssue] = useState(false);
   const [issueSubmitError, setIssueSubmitError] = useState<string | null>(null);
+  const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
   const [successUpdateOrderId, setSuccessUpdateOrderId] = useState<string | null>(null);
   const [deliveryConfirmationOpen, setDeliveryConfirmationOpen] = useState(false);
   const [isConfirmingDelivery, setIsConfirmingDelivery] = useState(false);
@@ -239,6 +256,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
 
   const handleCloseDrawer = () => {
     setSelectedOrderId(null);
+    setCancelConfirmationOpen(false);
     if (closeTimeoutRef.current) {
       clearTimeout(closeTimeoutRef.current);
     }
@@ -399,9 +417,21 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
     ? getIssueOptionsForStatus(selectedOrder.status)
     : [];
 
+  const isCancellationIssue = (option?: string) => [
+    "Cancel order",
+    "Item failed authentication",
+    "Item failed verification",
+    "Condition differs from listing",
+    "Buyer rejected",
+    "Buyer rejected at doorstep",
+    "Buyer requested cancellation",
+    "Seller requested cancellation",
+  ].includes(option || "");
+
   const openReportIssue = (order: Order) => {
     const opts = getIssueOptionsForStatus(order.status);
     setSelectedOrderId(order.id);
+    setCancelConfirmationOpen(false);
     setSheetView("reportIssue");
     setIssueStep("form");
     setSelectedIssueOption(opts[0]?.id || "Other");
@@ -430,16 +460,16 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
 
     let issueType = matchedOption?.issueType || "others";
     let outcome = matchedOption?.defaultOutcome || "others";
-    let reason = matchedOption?.desc || "Issue reported";
+    let reason = matchedOption?.id || "Issue reported";
 
     if (selectedIssueOption === "Cancel order") {
       issueType = "cancellation";
       outcome = subReason === "Seller requested cancellation" ? "seller_cancelled" : "buyer_cancelled";
       reason = subReason || "Buyer requested cancellation";
-    } else if (selectedIssueOption === "Item failed verification") {
+    } else if (selectedIssueOption === "Item failed verification" || selectedIssueOption === "Item failed authentication") {
       issueType = "verification_failed";
       outcome = subReason?.includes("Counterfeit") ? "counterfeit" : "authentication_failed";
-      reason = subReason ? `Item failed verification: ${subReason}` : "Authentication mismatch detected";
+      reason = subReason ? `Item failed authentication: ${subReason}` : "Authentication failed";
     } else if (selectedIssueOption === "Buyer rejected at doorstep" || selectedIssueOption === "Buyer rejected") {
       issueType = "buyer_refused";
       if (subReason === "Not as described") {
@@ -466,7 +496,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
     } else if (selectedIssueOption === "Condition differs from listing") {
       issueType = "condition_differs";
       outcome = "condition_differs";
-      reason = matchedOption?.desc || "Condition differs or item damaged";
+      reason = "Condition differs from listing";
     } else if (selectedIssueOption === "Missing inclusions / packaging") {
       issueType = "buyer_refused";
       outcome = "not_as_described";
@@ -496,12 +526,23 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
       await refreshOrders();
       setSelectedOrderId(null);
       setSheetView("details");
-      setIssueStep("success");
+      setIssueStep("form");
+      setCancelConfirmationOpen(false);
+      router.push(isCancellationIssue(selectedIssueOption) ? "/cancelled" : "/issues");
     } catch (err: any) {
       setIssueSubmitError(err?.message || "Failed to report issue");
     } finally {
       setIsSubmittingIssue(false);
     }
+  };
+
+  const handleIssueSubmit = () => {
+    if (isCancellationIssue(selectedIssueOption)) {
+      setIssueSubmitError(null);
+      setCancelConfirmationOpen(true);
+      return;
+    }
+    void submitIssue();
   };
 
 
@@ -586,6 +627,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                   <DropdownMenuItem onClick={() => setStatusFilterOverride("Verified")} className="focus:bg-white/10 cursor-pointer rounded-lg">Verified</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setStatusFilterOverride("Dispatched")} className="focus:bg-white/10 cursor-pointer rounded-lg">Dispatched</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setStatusFilterOverride("Delivered")} className="focus:bg-white/10 cursor-pointer rounded-lg">Delivered</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setStatusFilterOverride("Cancelled")} className="focus:bg-white/10 cursor-pointer rounded-lg">Cancelled</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -817,7 +859,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                 </div>
 
                 {/* Windows */}
-                {selectedOrder?.status !== "Issue" && (
+                {selectedOrder?.status !== "Issue" && selectedOrder?.status !== "Cancelled" && (
                   <div className="bg-[#1A1A1D] rounded-xl p-4 sm:p-5 flex gap-4">
                     {/* Pickup */}
                     <div className="flex-1">
@@ -898,7 +940,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                 </div>
 
                 {/* Progress */}
-                {selectedOrder?.status !== "Issue" && (
+                {selectedOrder?.status !== "Issue" && selectedOrder?.status !== "Cancelled" && (
                   <div>
                     <div className="text-xs text-[#8C8C8C] uppercase mb-4 font-medium">Order Progress</div>
                     <div className="bg-[#1A1A1D] rounded-xl p-5">
@@ -1001,8 +1043,34 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                   </div>
                 )}
 
+                {selectedOrder?.status === "Cancelled" && (
+                  <div>
+                    <div className="text-xs text-[#8C8C8C] uppercase mb-4 font-medium">Cancellation Details</div>
+                    <div className="bg-[#1A1A1D] rounded-xl p-4 border border-white/5 space-y-4">
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-[#8C8C8C]">Reason</span>
+                        <span className="font-semibold text-white text-right max-w-[65%]">
+                          {selectedOrder.cancellationReason || humanizeOutcome(selectedOrder.outcome)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-[#8C8C8C]">Outcome</span>
+                        <span className="font-semibold text-white">
+                          {humanizeOutcome(selectedOrder.outcome)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-[#8C8C8C]">Payment</span>
+                        <span className={`font-semibold ${selectedOrder.paymentStatus === "refunded" ? "text-green-400" : "text-[#8C8C8C]"}`}>
+                          {selectedOrder.paymentStatus === "refunded" ? "Refunded" : "Not refunded"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Action Buttons */}
-                {selectedOrder && selectedOrder.status !== "Issue" && !selectedOrder.hasActiveIssue && selectedOrder.progress < 4 && (
+                {selectedOrder && selectedOrder.status !== "Issue" && selectedOrder.status !== "Cancelled" && !selectedOrder.hasActiveIssue && selectedOrder.progress < 4 && (
                   <div className="flex flex-col sm:flex-row gap-3 w-full">
                     <button
                       onClick={handleProgress}
@@ -1238,7 +1306,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                     {selectedIssueOption === "Seller unavailable" || selectedIssueOption === "Buyer unavailable"
                       ? "This is an operational issue only. Payment and order status are preserved."
                       : selectedIssueOption === "Condition differs from listing"
-                        ? "No immediate refund. Admin follow-up is required before dispatch or cancellation."
+                        ? "This will cancel the order, refund the buyer and reject the product immediately."
                         : "This action triggers the applicable refund, cancellation and return flow."}
                   </span>
                 </div>
@@ -1247,7 +1315,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
               {/* Fixed Footer */}
               <div className="p-4 sm:px-6 sm:py-5 border-t border-white/5 flex-shrink-0 bg-black">
                 <button
-                  onClick={submitIssue}
+                  onClick={handleIssueSubmit}
                   disabled={isSubmittingIssue || (selectedIssueOption === "Other" && issueDetails.trim() === "")}
                   className={`w-full py-3.5 text-sm font-semibold rounded-full flex items-center justify-center gap-2 transition-all ${
                     isSubmittingIssue || (selectedIssueOption === "Other" && issueDetails.trim() === "")
@@ -1260,7 +1328,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                     </>
                   ) : (
                     <>
-                      Submit Issue <ArrowRight className="w-5 h-5" />
+                      {isCancellationIssue(selectedIssueOption) ? "Continue to Cancel Order" : "Submit Issue"} <ArrowRight className="w-5 h-5" />
                     </>
                   )}
                 </button>
@@ -1269,6 +1337,48 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Cancellation confirmation */}
+      <Dialog
+        open={cancelConfirmationOpen}
+        onOpenChange={(open) => {
+          if (isSubmittingIssue) return;
+          setCancelConfirmationOpen(open);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-32px)] max-w-[480px] rounded-3xl border border-white/10 bg-[#111113] p-0 text-white shadow-2xl [&>button]:hidden">
+          <div className="p-6 sm:p-8">
+            <DialogHeader className="text-left">
+              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
+                <AlertTriangle className="h-6 w-6 text-red-400" />
+              </div>
+              <DialogTitle className="text-xl font-bold text-white">Cancel this order?</DialogTitle>
+              <DialogDescription className="pt-2 text-sm leading-6 text-[#B3B3B3]">
+                This action will cancel the order, refund the buyer, and apply the product outcome for the selected reason. It cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                disabled={isSubmittingIssue}
+                onClick={() => setCancelConfirmationOpen(false)}
+                className="w-full rounded-full border border-white/15 bg-[#27272A] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={isSubmittingIssue}
+                onClick={() => void submitIssue()}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-4 py-3 text-sm font-semibold text-white transition-opacity hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSubmittingIssue ? <><Loader2 className="h-4 w-4 animate-spin" /> Cancelling...</> : "Cancel Order"}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Issue Reported Success Dialog */}
       <ActionSuccessDialog
