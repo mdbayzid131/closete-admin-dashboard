@@ -250,29 +250,21 @@ const REJECT_OPTIONS = [
   {
     id: "Prohibited item",
     title: "Prohibited item",
-    desc: "Item isn't eligible for sale on Closeté.",
-  },
-  {
-    id: "Potentially counterfeit",
-    title: "Potentially counterfeit",
-    desc: "Listing appears suspicious or may not be authentic.",
+    desc: "We've reviewed your listing and unfortunately this item isn't eligible for listing on Closeté.",
   },
   {
     id: "Poor-quality images",
     title: "Poor-quality images",
-    desc: "Photos don't meet Closeté's quality standards.",
-  },
-  {
-    id: "Incomplete information",
-    title: "Incomplete information",
-    desc: "Required listing information is missing.",
+    desc: "We've reviewed your listing and unfortunately the photos don't meet Closeté's quality standards.",
   },
   {
     id: "Inaccurate information",
     title: "Inaccurate information",
-    desc: "Listing details don't accurately represent the item.",
+    desc: "We've reviewed your listing and unfortunately the listing details don't accurately represent the item.",
   },
 ];
+
+const DEFAULT_REJECT_REASON = "Poor-quality images";
 
 const COMMISSION_PERCENT = 12;
 
@@ -343,7 +335,7 @@ export default function PendingReviewTable() {
   });
 
   // Rejection sheet state
-  const [selectedRejectReason, setSelectedRejectReason] = useState(REJECT_OPTIONS[2].id);
+  const [selectedRejectReason, setSelectedRejectReason] = useState(DEFAULT_REJECT_REASON);
   const [rejectCustomNote, setRejectCustomNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -434,7 +426,7 @@ export default function PendingReviewTable() {
     setDrawerStep("review");
     setActiveImageIdx(0);
     setIsEditingDetails(false);
-    setSelectedRejectReason(REJECT_OPTIONS[2].id);
+    setSelectedRejectReason(DEFAULT_REJECT_REASON);
     setRejectCustomNote("");
     setEditForm({
       name: item.name || "",

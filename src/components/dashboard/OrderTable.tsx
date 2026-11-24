@@ -929,15 +929,17 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                   </div>
                 </div>
 
-                {/* Note section */}
-                <div>
-                  <div className="text-xs text-[#8C8C8C] uppercase mb-2 font-medium">NOTE</div>
-                  <div className="bg-[#1A1A1D] rounded-xl p-4">
-                    <div className="text-xs sm:text-sm text-[#8C8C8C] leading-relaxed">
-                      {selectedOrder?.note || "Visible scratches reported on the hardware. Buyer declined acceptance at delivery."}
+                {/* Only show notes that were actually saved for this order. */}
+                {selectedOrder?.note?.trim() && (
+                  <div>
+                    <div className="text-xs text-[#8C8C8C] uppercase mb-2 font-medium">NOTE</div>
+                    <div className="bg-[#1A1A1D] rounded-xl p-4">
+                      <div className="text-xs sm:text-sm text-[#8C8C8C] leading-relaxed">
+                        {selectedOrder.note}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* Progress */}
                 {selectedOrder?.status !== "Issue" && selectedOrder?.status !== "Cancelled" && (
