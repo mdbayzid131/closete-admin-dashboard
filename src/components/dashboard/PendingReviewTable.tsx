@@ -240,8 +240,7 @@ export interface PendingProduct {
     phone?: string;
     location?: string;
     avatar?: string;
-    stripeAccountId?: string;
-    stripeAccountStatus?: string;
+    mamoRecipientId?: string;
     payoutsEnabled?: boolean;
   };
 }
@@ -1225,7 +1224,7 @@ export default function PendingReviewTable() {
                       <span className="text-sm font-semibold text-white">
                         {selectedItem.seller?.name || "Kim Kardashian"}
                       </span>
-                      {selectedItem.seller?.payoutsEnabled || selectedItem.seller?.stripeAccountId ? (
+                      {selectedItem.seller?.payoutsEnabled || selectedItem.seller?.mamoRecipientId ? (
                         <span className="inline-flex items-center gap-1 text-xs text-[#107D2C] font-medium bg-[#107D2C]/15 border border-[#107D2C]/30 px-2.5 py-0.5 rounded-full select-none">
                           <CheckCircle2 className="w-3.5 h-3.5 text-[#107D2C]" strokeWidth={2} />
                           <span>Payout Verified</span>

@@ -219,7 +219,7 @@ export default function TopBarSettings() {
                       Connected
                     </div>
                     <span className="text-[10px] text-[#666666]">
-                      Stripe Connect
+                      Mamo Pay
                     </span>
                   </div>
                 </div>

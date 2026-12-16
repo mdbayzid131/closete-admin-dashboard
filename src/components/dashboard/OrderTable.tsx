@@ -683,7 +683,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                       <div className="flex items-center gap-1.5 text-[#EBEBEB]">
                         <span className="truncate">{order.seller.name}</span>
                         {order.seller.payoutsEnabled && (
-                          <span title="Stripe Payout Account Connected" className="inline-flex items-center">
+                          <span title="Mamo Pay Payout Account Connected" className="inline-flex items-center">
                             <VerifiedBadge className="shrink-0" />
                           </span>
                         )}
@@ -774,7 +774,7 @@ export default function OrderTable({ title, filterStatus, showAllStatuses }: Ord
                         <div className="flex items-center gap-1.5">
                           <span className="font-medium text-[#EBEBEB]">{order.seller.name}</span>
                           {order.seller.payoutsEnabled && (
-                            <span title="Stripe Payout Account Connected" className="inline-flex items-center">
+                            <span title="Mamo Pay Payout Account Connected" className="inline-flex items-center">
                               <VerifiedBadge className="shrink-0" />
                             </span>
                           )}

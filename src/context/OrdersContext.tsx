@@ -26,7 +26,6 @@ export type Order = {
     phone: string;
     location: string;
     payoutsEnabled?: boolean;
-    stripeAccountStatus?: string;
   };
   buyer: { name: string; phone: string; location: string };
   pickup: string;
@@ -162,11 +161,8 @@ function mapBackendOrderToOrder(raw: any): Order {
       phone: seller.phone || seller.contact || "+971 50 123 4567",
       location: seller.location || seller.address || seller.city || prod.collectionAddress || "Dubai, UAE",
       payoutsEnabled: Boolean(
-        seller.payoutsEnabled || seller.stripeAccountId,
+        seller.payoutsEnabled || seller.mamoRecipientId,
       ),
-      stripeAccountStatus:
-        seller.stripeAccountStatus ||
-        (seller.stripeAccountId ? "active" : undefined),
     },
     buyer: {
       name: buyer.name || del.name || "Buyer",
