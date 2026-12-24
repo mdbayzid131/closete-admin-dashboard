@@ -42,7 +42,7 @@ export function resolveMediaUrl(url?: string): string {
     process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api\/v1\/?$/, "") ||
     (isBrowserLocalhost
       ? "http://localhost:5000"
-      : "https://democracy-embassy-fiber.ngrok-free.dev");
+      : "https://api.closete.app");
 
   const apiBase = isBrowserLocalhost ? "http://localhost:5000" : envBase;
 
