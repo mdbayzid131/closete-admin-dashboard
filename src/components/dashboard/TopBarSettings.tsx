@@ -203,7 +203,7 @@ export default function TopBarSettings() {
                       <Percent className="w-3.5 h-3.5" />
                       <span className="text-[11px]">Platform Fee</span>
                     </div>
-                    <div className="text-base font-semibold text-white">12%</div>
+                    <div className="text-base font-semibold text-white">15%</div>
                     <span className="text-[10px] text-[#666666]">
                       Standard consignment
                     </span>
